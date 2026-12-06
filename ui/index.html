@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>轻译双语词典 · QingYi</title>
+  <link rel="stylesheet" href="styles.css?v=5" />
+</head>
+<body data-theme="lavender" data-input="pill" data-size="md">
+  <div id="app" class="app-shell">
+    <!-- Minimalist Top Bar (Draggable) -->
+    <header class="top-bar" id="topBar">
+      <div class="brand">
+        <img src="https://app.local/assets/avatar_icon.png?v=5" alt="轻译头像" class="avatar" id="avatarBtn" title="轻译双语词典" />
+        <div class="brand-text">
+          <span class="brand-name">轻译</span>
+          <span class="brand-badge" id="langBadge">EN ⇄ 中</span>
+        </div>
+      </div>
+
+      <div class="top-actions" data-no-drag="true">
+        <button class="icon-btn" id="settingsBtn" title="设置（外观 / 划词 / 置顶 / 历史）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+        <button class="icon-btn" id="minBtn" title="最小化">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+        <button class="icon-btn close-btn" id="closeBtn" title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Minimalist Search Input Bar -->
+    <section class="search-section" data-no-drag="true">
+      <div class="input-wrap" id="inputWrap">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input
+          id="searchInput"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="输入英文查全义，或输入汉字译英语..."
+          autofocus
+        />
+        <span class="detect-pill hidden" id="detectPill"></span>
+        <button class="clear-btn hidden" id="clearBtn" title="清空 (Esc)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+        <button class="go-btn" id="goBtn" title="立即翻译 (Enter)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Unified Settings Drawer -->
+    <section class="drawer hidden" id="settingsPanel" data-no-drag="true">
+      <div class="drawer-header">
+        <div class="seg-group settings-tabs" id="settingsTabs">
+          <button class="seg-btn active" data-stab="appearance">外观风格</button>
+          <button class="seg-btn" data-stab="behavior">划词与行为</button>
+          <button class="seg-btn" data-stab="history">查询历史</button>
+        </div>
+        <button class="text-btn" id="closeSettingsBtn">收起</button>
+      </div>
+
+      <!-- Tab 1: Appearance -->
+      <div class="settings-pane" id="paneAppearance">
+        <div class="style-group">
+          <div class="style-label">配色主题</div>
+          <div class="theme-grid" id="themeGrid">
+            <button class="theme-chip" data-theme="lavender">
+              <span class="swatch" style="background:linear-gradient(135deg,#8b7fe8,#f3b0c3);"></span>星月柔紫
+            </button>
+            <button class="theme-chip" data-theme="frost">
+              <span class="swatch" style="background:linear-gradient(135deg,#f8fafc,#cbd5e1);"></span>极简纯白
+            </button>
+            <button class="theme-chip" data-theme="midnight">
+              <span class="swatch" style="background:linear-gradient(135deg,#181926,#7c6ef6);"></span>静谧深空
+            </button>
+            <button class="theme-chip" data-theme="mint">
+              <span class="swatch" style="background:linear-gradient(135deg,#e6f8f2,#34b399);"></span>薄荷晨露
+            </button>
+            <button class="theme-chip" data-theme="paper">
+              <span class="swatch" style="background:linear-gradient(135deg,#fbf6ec,#c68b59);"></span>暖纸书香
+            </button>
+          </div>
+        </div>
+
+        <div class="style-row">
+          <div class="style-group half">
+            <div class="style-label">输入框风格</div>
+            <div class="seg-group" id="inputStyleGroup">
+              <button class="seg-btn" data-input="pill">胶囊</button>
+              <button class="seg-btn" data-input="card">卡片</button>
+              <button class="seg-btn" data-input="line">极简线</button>
+            </div>
+          </div>
+
+          <div class="style-group half">
+            <div class="style-label">文字大小</div>
+            <div class="seg-group" id="sizeGroup">
+              <button class="seg-btn" data-size="sm">精巧</button>
+              <button class="seg-btn" data-size="md">标准</button>
+              <button class="seg-btn" data-size="lg">大字</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="style-row">
+          <div class="style-group half">
+            <div class="style-label">窗口宽度</div>
+            <div class="seg-group" id="widthGroup">
+              <button class="seg-btn" data-width="320">迷你</button>
+              <button class="seg-btn" data-width="380">小巧</button>
+              <button class="seg-btn" data-width="460">标准</button>
+            </div>
+          </div>
+
+          <div class="style-group half">
+            <div class="style-label">结果限高</div>
+            <div class="seg-group" id="heightGroup">
+              <button class="seg-btn" data-maxh="170">紧凑</button>
+              <button class="seg-btn" data-maxh="220">适中</button>
+              <button class="seg-btn" data-maxh="320">展开</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="style-row">
+          <div class="style-group" style="flex:1;">
+            <div class="style-label">窗口透明度 <span id="opacityValue">100%</span></div>
+            <input type="range" id="opacitySlider" min="72" max="100" value="100" class="slider" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Behavior & Selection -->
+      <div class="settings-pane hidden" id="paneBehavior">
+        <div class="setting-list">
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">鼠标划词即译</span>
+              <span class="setting-desc">拖选或双击文字时自动填入并翻译</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="selectTranslateToggle" checked />
+          </label>
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">框跟随选中文字</span>
+              <span class="setting-desc">划词时翻译框自动移到选中文字旁</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="selectFollowToggle" checked />
+          </label>
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">输入实时翻译</span>
+              <span class="setting-desc">在输入框打字停顿后自动开始查询</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="autoSearchToggle" checked />
+          </label>
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">窗口始终置顶</span>
+              <span class="setting-desc">保持翻译框悬浮在其他窗口最上方</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="alwaysOnTopToggle" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Tab 3: History -->
+      <div class="settings-pane hidden" id="paneHistory">
+        <div class="history-bar">
+          <span class="style-label">最近查询记录</span>
+          <button class="text-btn danger" id="clearHistoryBtn">清空记录</button>
+        </div>
+        <div class="history-list" id="historyList"></div>
+      </div>
+    </section>
+
+    <!-- Live Autocomplete Suggestions -->
+    <section class="suggest-panel hidden" id="suggestPanel" data-no-drag="true"></section>
+
+    <!-- Translation & Full Dictionary Output -->
+    <main class="result-panel hidden" id="resultPanel" data-no-drag="true"></main>
+  </div>
+
+  <div class="toast hidden" id="toast">已复制</div>
+  <script src="app.js?v=7"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Runtime cache & personal user state
+data/webview_cache/
+data/history.json
+config.json
+
+# Unused local icon backups (kept locally for shortcut compatibility)
+assets/avatar_full.jpg
+assets/qingyi_icon_a.ico
+assets/qingyi_icon_b.ico
+assets/qingyi_icon_c.ico
+assets/qingyi_icon_agnes_v5.ico
+
+# Temporary debug binaries / logs
+*Dbg*.exe*
+*.log
+*.tmp
