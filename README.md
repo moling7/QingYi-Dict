@@ -66,7 +66,7 @@ QingYi-Dict/
 
 ### 直接使用
 1. 确保系统为 **Windows 10 / 11 (x64)**（内置 .NET Framework 4.x 与 Microsoft Edge WebView2 Runtime）。
-2. 双击运行根目录下的 `QingYiDict.exe` 即可使用，也可通过命令行传入初始查询词：
+2. 前往右侧 **Releases** 下载 `QingYi-Dict-v1.0.0-win-x64.zip` 解压后，双击 `QingYiDict.exe` 即可使用，也可通过命令行传入初始查询词：
    ```powershell
    .\QingYiDict.exe "serendipity"
    ```
@@ -76,3 +76,10 @@ QingYi-Dict/
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+---
+
+## 📄 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源。
+
