@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>轻译双语词典 · QingYi</title>
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
-<body data-theme="lavender" data-input="pill" data-size="md">
+<body data-theme="lavender" data-input="pill" data-size="md" data-font="default">
   <div id="app" class="app-shell">
     <!-- Minimalist Top Bar (Draggable) -->
     <header class="top-bar" id="topBar">
@@ -104,6 +104,18 @@
           </div>
         </div>
 
+        <div class="style-group">
+          <div class="style-label">字体风格</div>
+          <div class="theme-grid" id="fontGrid">
+            <button class="theme-chip" data-font="default">默认雅黑</button>
+            <button class="theme-chip" data-font="noto">思源黑体</button>
+            <button class="theme-chip" data-font="serif">书香宋体</button>
+            <button class="theme-chip" data-font="kaiti">清雅楷体</button>
+            <button class="theme-chip" data-font="round">圆润幼圆</button>
+            <button class="theme-chip" data-font="mono">极客等宽</button>
+          </div>
+        </div>
+
         <div class="style-row">
           <div class="style-group half">
             <div class="style-label">输入框风格</div>
@@ -178,6 +190,13 @@
           </label>
           <label class="setting-row">
             <div class="setting-info">
+              <span class="setting-name">记录查询历史</span>
+              <span class="setting-desc">开启后自动保存最近查询过的词汇</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="saveHistoryToggle" checked />
+          </label>
+          <label class="setting-row">
+            <div class="setting-info">
               <span class="setting-name">窗口始终置顶</span>
               <span class="setting-desc">保持翻译框悬浮在其他窗口最上方</span>
             </div>
@@ -189,8 +208,14 @@
       <!-- Tab 3: History -->
       <div class="settings-pane hidden" id="paneHistory">
         <div class="history-bar">
-          <span class="style-label">最近查询记录</span>
-          <button class="text-btn danger" id="clearHistoryBtn">清空记录</button>
+          <span class="style-label" id="historyStatusLabel">最近查询记录</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label class="toggle-item" style="font-size:11.5px;">
+              <input type="checkbox" id="saveHistoryQuickToggle" checked />
+              <span>启用记录</span>
+            </label>
+            <button class="text-btn danger" id="clearHistoryBtn">清空记录</button>
+          </div>
         </div>
         <div class="history-list" id="historyList"></div>
       </div>
@@ -204,6 +229,6 @@
   </div>
 
   <div class="toast hidden" id="toast">已复制</div>
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

@@ -12,12 +12,14 @@
   var DEFAULT_CONFIG = {
     theme: "lavender",
     inputStyle: "pill",
+    fontFamily: "default",
     fontSize: "md",
     width: 380,
     maxHeight: 220,
     opacity: 1.0,
     selectionTranslate: true,
     selectionFollow: true,
+    saveHistory: true,
     autoSearch: true,
     alwaysOnTop: false
   };
@@ -60,6 +62,9 @@
   var opacityValue = document.getElementById("opacityValue");
   var selectTranslateToggle = document.getElementById("selectTranslateToggle");
   var selectFollowToggle = document.getElementById("selectFollowToggle");
+  var saveHistoryToggle = document.getElementById("saveHistoryToggle");
+  var saveHistoryQuickToggle = document.getElementById("saveHistoryQuickToggle");
+  var historyStatusLabel = document.getElementById("historyStatusLabel");
   var autoSearchToggle = document.getElementById("autoSearchToggle");
   var alwaysOnTopToggle = document.getElementById("alwaysOnTopToggle");
   var toastEl = document.getElementById("toast");
@@ -161,6 +166,7 @@
     document.body.setAttribute("data-theme", cfg.theme);
     document.body.setAttribute("data-input", cfg.inputStyle);
     document.body.setAttribute("data-size", cfg.fontSize);
+    document.body.setAttribute("data-font", cfg.fontFamily || "default");
     document.documentElement.style.setProperty("--result-max-h", (cfg.maxHeight || 220) + "px");
 
     postHost({ type: "setBackColor", value: THEME_BG[cfg.theme] || THEME_BG.lavender });
@@ -172,6 +178,9 @@
     // Sync controls UI
     document.querySelectorAll("#themeGrid .theme-chip").forEach(function (el) {
       el.classList.toggle("active", el.getAttribute("data-theme") === cfg.theme);
+    });
+    document.querySelectorAll("#fontGrid .theme-chip").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-font") === (cfg.fontFamily || "default"));
     });
     document.querySelectorAll("#inputStyleGroup .seg-btn").forEach(function (el) {
       el.classList.toggle("active", el.getAttribute("data-input") === cfg.inputStyle);
@@ -190,8 +199,12 @@
     opacitySlider.value = String(pct);
     opacityValue.textContent = pct + "%";
     var selOn = cfg.selectionTranslate !== false;
+    var histOn = cfg.saveHistory !== false;
     selectTranslateToggle.checked = selOn;
     selectFollowToggle.checked = cfg.selectionFollow !== false;
+    saveHistoryToggle.checked = histOn;
+    saveHistoryQuickToggle.checked = histOn;
+    historyStatusLabel.textContent = histOn ? "最近查询记录" : "最近查询记录（已暂停记录）";
     autoSearchToggle.checked = !!cfg.autoSearch;
     alwaysOnTopToggle.checked = !!cfg.alwaysOnTop;
 
@@ -226,7 +239,7 @@
   }
 
   function addHistory(query, summary) {
-    if (!query) return;
+    if (!query || state.config.saveHistory === false) return;
     var list = state.history.filter(function (x) {
       return x.q.toLowerCase() !== query.toLowerCase();
     });
@@ -1018,6 +1031,13 @@
     applyConfig(true);
   });
 
+  document.getElementById("fontGrid").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-font]");
+    if (!btn) return;
+    state.config.fontFamily = btn.getAttribute("data-font");
+    applyConfig(true);
+  });
+
   document.getElementById("inputStyleGroup").addEventListener("click", function (e) {
     var btn = e.target.closest("[data-input]");
     if (!btn) return;
@@ -1065,6 +1085,20 @@
   selectFollowToggle.addEventListener("change", function () {
     state.config.selectionFollow = selectFollowToggle.checked;
     applyConfig(true);
+  });
+
+  function onHistoryToggleChanged(checked) {
+    state.config.saveHistory = checked;
+    applyConfig(true);
+    showToast(checked ? "已开启查询历史记录" : "已暂停记录查询历史");
+  }
+
+  saveHistoryToggle.addEventListener("change", function () {
+    onHistoryToggleChanged(saveHistoryToggle.checked);
+  });
+
+  saveHistoryQuickToggle.addEventListener("change", function () {
+    onHistoryToggleChanged(saveHistoryQuickToggle.checked);
   });
 
   autoSearchToggle.addEventListener("change", function () {

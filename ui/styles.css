@@ -88,6 +88,13 @@ body[data-size="sm"] { --base-font: 12px; }
 body[data-size="md"] { --base-font: 13px; }
 body[data-size="lg"] { --base-font: 14.5px; }
 
+body[data-font="default"] { --app-font: "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+body[data-font="noto"]    { --app-font: "Segoe UI", "Noto Sans SC", "DengXian", sans-serif; }
+body[data-font="serif"]   { --app-font: "Georgia", "Noto Serif SC", "STSong", "SimSun", serif; }
+body[data-font="kaiti"]   { --app-font: "Segoe UI", "STKaiti", "KaiTi", serif; }
+body[data-font="round"]   { --app-font: "Segoe UI", "YouYuan", "Microsoft YaHei UI", sans-serif; }
+body[data-font="mono"]    { --app-font: "Cascadia Code", "Consolas", "Microsoft YaHei UI", monospace; }
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -98,7 +105,7 @@ html, body {
   width: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--app-font, "Segoe UI", "Microsoft YaHei UI", sans-serif);
   font-size: var(--base-font);
   line-height: 1.5;
   overflow: hidden;

@@ -922,7 +922,7 @@ namespace QingYiDict
 
             Text = "轻译双语词典 · QingYi";
             FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterScreen;
+            StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = true;
             BackColor = Color.FromArgb(245, 243, 255);
             DoubleBuffered = true;
@@ -947,7 +947,17 @@ namespace QingYiDict
             _selectionWatcher.SelectionCaptured += OnExternalSelectionCaptured;
 
             ApplySavedWindowDefaults();
+            SnapToTopRight();
             InitTray();
+        }
+
+        private void SnapToTopRight()
+        {
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int margin = (int)Math.Round(12 * _dpr);
+            int x = Math.Max(wa.Left + margin, wa.Right - Width - margin);
+            int y = wa.Top + margin;
+            Location = new Point(x, y);
         }
 
         private void OnExternalSelectionCaptured(SelectionCapturedInfo info)
