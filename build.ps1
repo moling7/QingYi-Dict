@@ -13,6 +13,7 @@ if (-not (Test-Path $csc)) {
   /target:winexe `
   /optimize+ `
   /platform:x64 `
+  /win32manifest:"$PSScriptRoot\src\app.manifest" `
   /win32icon:"$PSScriptRoot\icon.ico" `
   /out:"$PSScriptRoot\QingYiDict.exe" `
   /r:"System.dll" `

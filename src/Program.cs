@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -17,16 +18,28 @@ using System.Windows.Automation.Text;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace QingYiDict
 {
     internal static class NativeMethods
     {
         public const int WM_NCLBUTTONDOWN = 0xA1;
+        public const int WM_EXITSIZEMOVE = 0x0232;
+        public const int WM_HOTKEY = 0x0312;
         public const int HTCAPTION = 0x2;
         public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         public const int DWMWCP_ROUND = 2;
+        public const int SW_SHOWNOACTIVATE = 4;
         public const int SW_RESTORE = 9;
+
+        public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+
+        public const uint MOD_ALT = 0x0001;
+        public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
+        public const uint MOD_NOREPEAT = 0x4000;
 
         public const int WH_MOUSE_LL = 14;
         public const int WM_MOUSEMOVE = 0x0200;
@@ -40,6 +53,8 @@ namespace QingYiDict
         public const int VK_SHIFT = 0x10;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12;
+        public const int VK_SPACE = 0x20;
+        public const uint VK_Q = 0x51;
         public const int VK_LWIN = 0x5B;
         public const int VK_RWIN = 0x5C;
         public const byte VK_C = 0x43;
@@ -119,6 +134,15 @@ namespace QingYiDict
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [DllImport("user32.dll")]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -190,9 +214,65 @@ namespace QingYiDict
         private int _busy = 0;
         private string _lastDelivered = "";
         private int _lastDeliveredTick = 0;
+        private bool _ctrlAtDown = false;
+        private IntPtr _triggerHwnd = IntPtr.Zero;
+        private readonly object _ignoreLock = new object();
+        private HashSet<string> _ignoredApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public volatile bool Enabled = true;
+        public volatile bool AllowHiddenCapture = false;
+        public volatile string SelectionMode = "direct";
         public event Action<SelectionCapturedInfo> SelectionCaptured;
+        public event Action OutsideClickDetected;
+
+        public void SetTriggerHwnd(IntPtr hwnd)
+        {
+            _triggerHwnd = hwnd;
+        }
+
+        public void SetIgnoredApps(string raw)
+        {
+            HashSet<string> next = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(raw))
+            {
+                string[] parts = raw.Split(new char[] { ',', ';', '，', '；', '\n', '\r', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string name = parts[i].Trim();
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        name = name.Substring(0, name.Length - 4).Trim();
+                    }
+                    if (!string.IsNullOrEmpty(name)) next.Add(name);
+                }
+            }
+            lock (_ignoreLock)
+            {
+                _ignoredApps = next;
+            }
+        }
+
+        private bool IsUserIgnoredApp(uint pid)
+        {
+            lock (_ignoreLock)
+            {
+                if (_ignoredApps.Count == 0) return false;
+            }
+            try
+            {
+                using (Process p = Process.GetProcessById((int)pid))
+                {
+                    string name = (p.ProcessName ?? "").Trim();
+                    if (string.IsNullOrEmpty(name)) return false;
+                    lock (_ignoreLock)
+                    {
+                        return _ignoredApps.Contains(name);
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
 
         public SelectionWatcher(MainForm owner)
         {
@@ -231,22 +311,37 @@ namespace QingYiDict
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && Enabled && _owner != null && _owner.Visible && _owner.WindowState != FormWindowState.Minimized)
+            if (nCode >= 0 && _owner != null)
             {
                 int msg = wParam.ToInt32();
                 if (msg == NativeMethods.WM_LBUTTONDOWN)
                 {
                     NativeMethods.MSLLHOOKSTRUCT hs = (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
-                    _downPt = hs.pt;
-                    _downTick = Environment.TickCount;
-                    _isDown = true;
-                    _sawIBeam = IsCursorCurrentlyIBeam();
-
                     IntPtr hit = NativeMethods.WindowFromPoint(hs.pt);
-                    _downRootHwnd = hit != IntPtr.Zero ? NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) : IntPtr.Zero;
-                    if (_downRootHwnd != IntPtr.Zero)
+                    IntPtr root = hit != IntPtr.Zero ? NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) : IntPtr.Zero;
+
+                    if (root != _owner.Handle && (_triggerHwnd == IntPtr.Zero || root != _triggerHwnd))
                     {
-                        NativeMethods.GetWindowRect(_downRootHwnd, out _downWinRect);
+                        Action outside = OutsideClickDetected;
+                        if (outside != null)
+                        {
+                            try { _owner.BeginInvoke(outside); } catch { }
+                        }
+                    }
+
+                    bool canCapture = Enabled && _owner.WindowState != FormWindowState.Minimized && (_owner.Visible || AllowHiddenCapture);
+                    if (canCapture)
+                    {
+                        _downPt = hs.pt;
+                        _downTick = Environment.TickCount;
+                        _isDown = true;
+                        _ctrlAtDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_CONTROL) & 0x8000) != 0;
+                        _sawIBeam = IsCursorCurrentlyIBeam();
+                        _downRootHwnd = root;
+                        if (_downRootHwnd != IntPtr.Zero)
+                        {
+                            NativeMethods.GetWindowRect(_downRootHwnd, out _downWinRect);
+                        }
                     }
                 }
                 else if (msg == NativeMethods.WM_MOUSEMOVE)
@@ -261,46 +356,55 @@ namespace QingYiDict
                     if (_isDown)
                     {
                         _isDown = false;
-                        if (!_sawIBeam && IsCursorCurrentlyIBeam()) _sawIBeam = true;
-
-                        NativeMethods.MSLLHOOKSTRUCT hs = (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
-                        int now = Environment.TickCount;
-                        int dx = hs.pt.x - _downPt.x;
-                        int dy = hs.pt.y - _downPt.y;
-                        long distSq = (long)dx * dx + (long)dy * dy;
-                        int heldMs = unchecked(now - _downTick);
-
-                        bool isDragSelect = distSq >= 36 && heldMs >= 45 && heldMs <= 20000;
-
-                        int dblDx = hs.pt.x - _lastUpPt.x;
-                        int dblDy = hs.pt.y - _lastUpPt.y;
-                        bool isDoubleClickSelect = distSq < 36
-                            && unchecked(now - _lastUpTick) <= SystemInformation.DoubleClickTime
-                            && ((long)dblDx * dblDx + (long)dblDy * dblDy) <= 36;
-
-                        _lastUpPt = hs.pt;
-                        _lastUpTick = now;
-
-                        if (isDragSelect || isDoubleClickSelect)
+                        bool canCapture = Enabled && _owner.WindowState != FormWindowState.Minimized && (_owner.Visible || AllowHiddenCapture);
+                        if (canCapture)
                         {
-                            IntPtr hit = NativeMethods.WindowFromPoint(hs.pt);
-                            IntPtr root = hit != IntPtr.Zero ? NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) : IntPtr.Zero;
-                            if (root != IntPtr.Zero && root != _owner.Handle)
+                            if (!_sawIBeam && IsCursorCurrentlyIBeam()) _sawIBeam = true;
+                            bool ctrlNow = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_CONTROL) & 0x8000) != 0;
+                            bool ctrlHeld = _ctrlAtDown || ctrlNow;
+
+                            NativeMethods.MSLLHOOKSTRUCT hs = (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
+                            int now = Environment.TickCount;
+                            int dx = hs.pt.x - _downPt.x;
+                            int dy = hs.pt.y - _downPt.y;
+                            long distSq = (long)dx * dx + (long)dy * dy;
+                            int heldMs = unchecked(now - _downTick);
+
+                            bool isDragSelect = distSq >= 36 && heldMs >= 45 && heldMs <= 20000;
+
+                            int dblDx = hs.pt.x - _lastUpPt.x;
+                            int dblDy = hs.pt.y - _lastUpPt.y;
+                            bool isDoubleClickSelect = distSq < 36
+                                && unchecked(now - _lastUpTick) <= SystemInformation.DoubleClickTime
+                                && ((long)dblDx * dblDx + (long)dblDy * dblDy) <= 36;
+
+                            _lastUpPt = hs.pt;
+                            _lastUpTick = now;
+
+                            if (isDragSelect || isDoubleClickSelect)
                             {
-                                uint pid;
-                                NativeMethods.GetWindowThreadProcessId(root, out pid);
-                                if (pid != _selfPid)
+                                string mode = SelectionMode;
+                                if (mode != "ctrl" || ctrlHeld)
                                 {
-                                    NativeMethods.RECT upRect;
-                                    NativeMethods.GetWindowRect(root, out upRect);
-                                    // Skip if the user dragged/resized the window itself
-                                    if (_downRootHwnd == IntPtr.Zero || (root == _downRootHwnd && SameRect(_downWinRect, upRect)))
+                                    IntPtr hit = NativeMethods.WindowFromPoint(hs.pt);
+                                    IntPtr root = hit != IntPtr.Zero ? NativeMethods.GetAncestor(hit, NativeMethods.GA_ROOT) : IntPtr.Zero;
+                                    if (root != IntPtr.Zero && root != _owner.Handle && (_triggerHwnd == IntPtr.Zero || root != _triggerHwnd))
                                     {
-                                        bool sawBeamSnapshot = _sawIBeam;
-                                        bool inContentArea = (_downPt.y - upRect.Top > 34) && (upRect.Right - _downPt.x > 22);
-                                        Point downCopy = new Point(_downPt.x, _downPt.y);
-                                        Point upCopy = new Point(hs.pt.x, hs.pt.y);
-                                        ScheduleCapture(root, pid, sawBeamSnapshot, inContentArea, downCopy, upCopy);
+                                        uint pid;
+                                        NativeMethods.GetWindowThreadProcessId(root, out pid);
+                                        if (pid != _selfPid)
+                                        {
+                                            NativeMethods.RECT upRect;
+                                            NativeMethods.GetWindowRect(root, out upRect);
+                                            if (_downRootHwnd == IntPtr.Zero || (root == _downRootHwnd && SameRect(_downWinRect, upRect)))
+                                            {
+                                                bool sawBeamSnapshot = _sawIBeam;
+                                                bool inContentArea = (_downPt.y - upRect.Top > 34) && (upRect.Right - _downPt.x > 22);
+                                                Point downCopy = new Point(_downPt.x, _downPt.y);
+                                                Point upCopy = new Point(hs.pt.x, hs.pt.y);
+                                                ScheduleCapture(root, pid, sawBeamSnapshot, inContentArea, downCopy, upCopy);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -606,6 +710,7 @@ namespace QingYiDict
             {
                 string cls = GetWinClass(targetRoot);
                 if (IsIgnoredShellWindow(cls)) return;
+                if (IsUserIgnoredApp(targetPid)) return;
 
                 // 1. Passive zero-touch UI Automation first
                 UiaCaptureResult uia = TryReadViaUIA();
@@ -617,6 +722,15 @@ namespace QingYiDict
                     && (sawIBeam || (inContentArea && IsCursorVisible()))
                     && !IsExcludedFromCopyFallback(cls, targetPid, sawIBeam))
                 {
+                    // If user is releasing Ctrl after Ctrl+drag, wait briefly before sending Ctrl+C
+                    if (SelectionMode == "ctrl")
+                    {
+                        for (int w = 0; w < 22; w++)
+                        {
+                            if ((NativeMethods.GetAsyncKeyState(NativeMethods.VK_CONTROL) & 0x8000) == 0) break;
+                            Thread.Sleep(25);
+                        }
+                    }
                     text = TryReadViaClipboardCopy();
                     selBounds = Rectangle.Empty;
                 }
@@ -885,8 +999,179 @@ namespace QingYiDict
         }
     }
 
+    internal sealed class FloatingTriggerForm : Form
+    {
+        private readonly Image _badgeImg;
+        private readonly System.Windows.Forms.Timer _hideTimer;
+        private SelectionCapturedInfo _pending;
+        private Color _accent = Color.FromArgb(108, 92, 231);
+
+        public event Action<SelectionCapturedInfo> TriggerClicked;
+
+        public FloatingTriggerForm(string badgePath)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            BackColor = Color.FromArgb(246, 244, 255);
+            Size = new Size(34, 34);
+
+            if (File.Exists(badgePath))
+            {
+                try
+                {
+                    using (Image tmp = Image.FromFile(badgePath))
+                    {
+                        _badgeImg = new Bitmap(tmp);
+                    }
+                }
+                catch { }
+            }
+
+            _hideTimer = new System.Windows.Forms.Timer();
+            _hideTimer.Interval = 4200;
+            _hideTimer.Tick += delegate { HideTrigger(); };
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        public void ShowForSelection(SelectionCapturedInfo info, double dpr, Color accentColor)
+        {
+            if (IsDisposed || info == null) return;
+            _pending = info;
+            _accent = accentColor;
+
+            int sz = (int)Math.Round(30 * dpr);
+            if (sz < 28) sz = 28;
+            if (Width != sz || Height != sz)
+            {
+                Size = new Size(sz, sz);
+                using (GraphicsPath gp = new GraphicsPath())
+                {
+                    gp.AddEllipse(0, 0, sz, sz);
+                    Region = new Region(gp);
+                }
+            }
+
+            Rectangle wa = Screen.FromPoint(info.AnchorPt).WorkingArea;
+            int offset = (int)Math.Round(10 * dpr);
+            int x = info.AnchorPt.X + offset;
+            int y = info.AnchorPt.Y + offset;
+            if (x + Width > wa.Right - 6) x = info.AnchorPt.X - Width - offset;
+            if (y + Height > wa.Bottom - 6) y = info.AnchorPt.Y - Height - offset;
+            x = Math.Max(wa.Left + 4, Math.Min(wa.Right - Width - 4, x));
+            y = Math.Max(wa.Top + 4, Math.Min(wa.Bottom - Height - 4, y));
+
+            NativeMethods.SetWindowPos(
+                Handle,
+                NativeMethods.HWND_TOPMOST,
+                x, y, sz, sz,
+                NativeMethods.SWP_NOACTIVATE
+            );
+            NativeMethods.ShowWindow(Handle, NativeMethods.SW_SHOWNOACTIVATE);
+            Invalidate();
+
+            _hideTimer.Stop();
+            _hideTimer.Start();
+        }
+
+        public void HideTrigger()
+        {
+            _hideTimer.Stop();
+            _pending = null;
+            if (Visible) Hide();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                SelectionCapturedInfo item = _pending;
+                HideTrigger();
+                if (item != null)
+                {
+                    Action<SelectionCapturedInfo> handler = TriggerClicked;
+                    if (handler != null) handler(item);
+                }
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            using (SolidBrush bgBrush = new SolidBrush(Color.FromArgb(248, 246, 255)))
+            {
+                g.FillEllipse(bgBrush, 0, 0, w - 1, h - 1);
+            }
+
+            if (_badgeImg != null)
+            {
+                using (GraphicsPath clip = new GraphicsPath())
+                {
+                    clip.AddEllipse(2, 2, w - 4, h - 4);
+                    g.SetClip(clip);
+                    g.DrawImage(_badgeImg, new Rectangle(2, 2, w - 4, h - 4));
+                    g.ResetClip();
+                }
+            }
+            else
+            {
+                using (SolidBrush txtBrush = new SolidBrush(_accent))
+                using (Font f = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold))
+                using (StringFormat sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("译", f, txtBrush, new RectangleF(0, 0, w, h), sf);
+                }
+            }
+
+            using (Pen borderPen = new Pen(_accent, 2f))
+            {
+                g.DrawEllipse(borderPen, 1, 1, w - 3, h - 3);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_hideTimer != null) _hideTimer.Dispose();
+                if (_badgeImg != null) _badgeImg.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     internal class MainForm : Form
     {
+        private const int HOTKEY_ID = 0x5159;
+        private const string AUTOSTART_REG_PATH = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+        private const string AUTOSTART_VALUE_NAME = "QingYiDict";
+
         private readonly string _baseDir;
         private readonly string _dataDir;
         private readonly string _configPath;
@@ -899,6 +1184,7 @@ namespace QingYiDict
         private WebView2 _webView;
         private NotifyIcon _trayIcon;
         private SelectionWatcher _selectionWatcher;
+        private FloatingTriggerForm _floatingTrigger;
         private MenuItem _traySelectMenuItem;
         private bool _webReady = false;
         private double _dpr = 1.0;
@@ -907,6 +1193,16 @@ namespace QingYiDict
         private bool _anchorBottomActive = false;
         private int _anchorBottomY = 0;
         private int _savedMaxHeightCss = 220;
+        private bool _closeToTray = true;
+        private bool _exiting = false;
+        private string _hotkeySpec = "Alt+Q";
+        private bool _hotkeyRegistered = false;
+        private string _startupPosMode = "topRight";
+        private int _savedWinX = int.MinValue;
+        private int _savedWinY = int.MinValue;
+        private bool _autoCollapseOnBlur = false;
+        private bool _isUserDragging = false;
+        private Color _themeAccentColor = Color.FromArgb(108, 92, 231);
 
         public MainForm(string initialQuery)
         {
@@ -945,10 +1241,35 @@ namespace QingYiDict
 
             _selectionWatcher = new SelectionWatcher(this);
             _selectionWatcher.SelectionCaptured += OnExternalSelectionCaptured;
+            _selectionWatcher.OutsideClickDetected += OnOutsideMouseDown;
+
+            string badgePath = Path.Combine(_baseDir, "assets", "avatar_badge.png");
+            _floatingTrigger = new FloatingTriggerForm(badgePath);
+            _floatingTrigger.TriggerClicked += delegate(SelectionCapturedInfo info)
+            {
+                DeliverSelectionToMainForm(info);
+            };
+            IntPtr triggerHandle = _floatingTrigger.Handle;
+            _selectionWatcher.SetTriggerHwnd(triggerHandle);
 
             ApplySavedWindowDefaults();
-            SnapToTopRight();
+            ApplyStartupPosition();
             InitTray();
+        }
+
+        private void ApplyStartupPosition()
+        {
+            if (_startupPosMode == "remember" && _savedWinX != int.MinValue && _savedWinY != int.MinValue)
+            {
+                Rectangle wa = Screen.FromPoint(new Point(_savedWinX, _savedWinY)).WorkingArea;
+                int x = Math.Max(wa.Left + 4, Math.Min(wa.Right - Width - 4, _savedWinX));
+                int y = Math.Max(wa.Top + 4, Math.Min(wa.Bottom - Height - 4, _savedWinY));
+                Location = new Point(x, y);
+            }
+            else
+            {
+                SnapToTopRight();
+            }
         }
 
         private void SnapToTopRight()
@@ -960,6 +1281,32 @@ namespace QingYiDict
             Location = new Point(x, y);
         }
 
+        private void SnapToTopRightAndSave()
+        {
+            _anchorBottomActive = false;
+            if (!Visible)
+            {
+                RestoreAndFocus();
+            }
+            SnapToTopRight();
+            _savedWinX = Left;
+            _savedWinY = Top;
+            PersistWindowPosToConfig();
+            PostWindowPosSaved();
+        }
+
+        private void OnOutsideMouseDown()
+        {
+            if (_floatingTrigger != null && _floatingTrigger.Visible)
+            {
+                _floatingTrigger.HideTrigger();
+            }
+            if (_autoCollapseOnBlur && Visible && WindowState != FormWindowState.Minimized)
+            {
+                PostSimpleEvent("collapseOverlay", true);
+            }
+        }
+
         private void OnExternalSelectionCaptured(SelectionCapturedInfo info)
         {
             if (IsDisposed || info == null || string.IsNullOrEmpty(info.Text)) return;
@@ -967,58 +1314,80 @@ namespace QingYiDict
             {
                 if (!_webReady || IsDisposed) return;
 
-                if (_followSelection)
+                if (_selectionWatcher != null && _selectionWatcher.SelectionMode == "icon" && _floatingTrigger != null)
                 {
-                    Rectangle wa = Screen.FromPoint(info.AnchorPt).WorkingArea;
-                    int gap = (int)Math.Round(12 * _dpr);
-                    int pad = (int)Math.Round(8 * _dpr);
-                    int expectedH = Math.Max(Height, (int)Math.Round((74 + _savedMaxHeightCss) * _dpr));
+                    _floatingTrigger.ShowForSelection(info, _dpr, _themeAccentColor);
+                    return;
+                }
 
-                    int prefX = info.SelectionBounds.Width < Width
-                        ? info.SelectionBounds.Left - (int)Math.Round(24 * _dpr)
-                        : info.AnchorPt.X - (Width / 3);
-                    int targetX = Math.Max(wa.Left + pad, Math.Min(wa.Right - Width - pad, prefX));
+                DeliverSelectionToMainForm(info);
+            });
+        }
 
-                    int targetY;
-                    if (info.SelectionBounds.Bottom + gap + expectedH <= wa.Bottom - pad)
-                    {
-                        targetY = Math.Max(wa.Top + pad, info.SelectionBounds.Bottom + gap);
-                        _anchorBottomActive = false;
-                    }
-                    else if (info.SelectionBounds.Top - gap - Height >= wa.Top + pad)
-                    {
-                        _anchorBottomActive = true;
-                        _anchorBottomY = info.SelectionBounds.Top - gap;
-                        targetY = Math.Max(wa.Top + pad, _anchorBottomY - Height);
-                    }
-                    else
-                    {
-                        _anchorBottomActive = false;
-                        targetY = Math.Max(wa.Top + pad, Math.Min(wa.Bottom - Height - pad, info.AnchorPt.Y + gap));
-                    }
+        private void DeliverSelectionToMainForm(SelectionCapturedInfo info)
+        {
+            if (IsDisposed || !_webReady || info == null || string.IsNullOrEmpty(info.Text)) return;
 
-                    NativeMethods.SetWindowPos(
-                        Handle,
-                        TopMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
-                        targetX, targetY, 0, 0,
-                        NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
-                    );
+            if (!Visible)
+            {
+                NativeMethods.ShowWindow(Handle, NativeMethods.SW_SHOWNOACTIVATE);
+            }
+            if (_selectionWatcher != null)
+            {
+                _selectionWatcher.AllowHiddenCapture = false;
+            }
+
+            if (_followSelection)
+            {
+                Rectangle wa = Screen.FromPoint(info.AnchorPt).WorkingArea;
+                int gap = (int)Math.Round(12 * _dpr);
+                int pad = (int)Math.Round(8 * _dpr);
+                int expectedH = Math.Max(Height, (int)Math.Round((74 + _savedMaxHeightCss) * _dpr));
+
+                int prefX = info.SelectionBounds.Width < Width
+                    ? info.SelectionBounds.Left - (int)Math.Round(24 * _dpr)
+                    : info.AnchorPt.X - (Width / 3);
+                int targetX = Math.Max(wa.Left + pad, Math.Min(wa.Right - Width - pad, prefX));
+
+                int targetY;
+                if (info.SelectionBounds.Bottom + gap + expectedH <= wa.Bottom - pad)
+                {
+                    targetY = Math.Max(wa.Top + pad, info.SelectionBounds.Bottom + gap);
+                    _anchorBottomActive = false;
+                }
+                else if (info.SelectionBounds.Top - gap - Height >= wa.Top + pad)
+                {
+                    _anchorBottomActive = true;
+                    _anchorBottomY = info.SelectionBounds.Top - gap;
+                    targetY = Math.Max(wa.Top + pad, _anchorBottomY - Height);
                 }
                 else
                 {
-                    NativeMethods.SetWindowPos(
-                        Handle,
-                        TopMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
-                        0, 0, 0, 0,
-                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
-                    );
+                    _anchorBottomActive = false;
+                    targetY = Math.Max(wa.Top + pad, Math.Min(wa.Bottom - Height - pad, info.AnchorPt.Y + gap));
                 }
 
-                Dictionary<string, object> payload = new Dictionary<string, object>();
-                payload["type"] = "externalSelection";
-                payload["query"] = info.Text;
-                PostJson(payload);
-            });
+                NativeMethods.SetWindowPos(
+                    Handle,
+                    TopMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
+                    targetX, targetY, 0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                );
+            }
+            else
+            {
+                NativeMethods.SetWindowPos(
+                    Handle,
+                    TopMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                );
+            }
+
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["type"] = "externalSelection";
+            payload["query"] = info.Text;
+            PostJson(payload);
         }
 
         private bool _wvInitialized = false;
@@ -1043,6 +1412,160 @@ namespace QingYiDict
                 NativeMethods.DwmSetWindowAttribute(Handle, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, Marshal.SizeOf(typeof(int)));
             }
             catch { }
+            ApplyHotkey(_hotkeySpec, false);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == HOTKEY_ID)
+            {
+                ToggleByHotkey();
+            }
+            else if (m.Msg == NativeMethods.WM_EXITSIZEMOVE && _isUserDragging)
+            {
+                _isUserDragging = false;
+                _savedWinX = Left;
+                _savedWinY = Top;
+                PersistWindowPosToConfig();
+                PostWindowPosSaved();
+            }
+            base.WndProc(ref m);
+        }
+
+        private void ToggleByHotkey()
+        {
+            if (!Visible || WindowState == FormWindowState.Minimized)
+            {
+                RestoreAndFocus();
+            }
+            else if (NativeMethods.GetForegroundWindow() == Handle)
+            {
+                if (_closeToTray)
+                {
+                    HideToTray();
+                }
+                else
+                {
+                    WindowState = FormWindowState.Minimized;
+                }
+            }
+            else
+            {
+                RestoreAndFocus();
+            }
+        }
+
+        private bool ApplyHotkey(string spec, bool notifyUi)
+        {
+            _hotkeySpec = string.IsNullOrEmpty(spec) ? "off" : spec;
+            if (IsHandleCreated)
+            {
+                try { NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID); } catch { }
+            }
+            _hotkeyRegistered = false;
+
+            uint mods = 0;
+            uint vk = 0;
+            if (_hotkeySpec == "Alt+Q")
+            {
+                mods = NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT;
+                vk = NativeMethods.VK_Q;
+            }
+            else if (_hotkeySpec == "Alt+Space")
+            {
+                mods = NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT;
+                vk = NativeMethods.VK_SPACE;
+            }
+            else if (_hotkeySpec == "Ctrl+Alt+Q")
+            {
+                mods = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT;
+                vk = NativeMethods.VK_Q;
+            }
+            else if (_hotkeySpec == "Ctrl+Shift+Q")
+            {
+                mods = NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT;
+                vk = NativeMethods.VK_Q;
+            }
+
+            if (vk != 0 && IsHandleCreated)
+            {
+                _hotkeyRegistered = NativeMethods.RegisterHotKey(Handle, HOTKEY_ID, mods, vk);
+            }
+            else if (vk == 0)
+            {
+                _hotkeyRegistered = true;
+            }
+
+            if (notifyUi && _webReady)
+            {
+                Dictionary<string, object> p = new Dictionary<string, object>();
+                p["type"] = "hotkeyStatus";
+                p["spec"] = _hotkeySpec;
+                p["ok"] = _hotkeyRegistered;
+                PostJson(p);
+            }
+            return _hotkeyRegistered;
+        }
+
+        private static bool IsAutoStartEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(AUTOSTART_REG_PATH, false))
+                {
+                    if (key == null) return false;
+                    object val = key.GetValue(AUTOSTART_VALUE_NAME);
+                    return val != null && !string.IsNullOrEmpty(Convert.ToString(val));
+                }
+            }
+            catch { return false; }
+        }
+
+        private static bool SetAutoStart(bool enable)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(AUTOSTART_REG_PATH, true))
+                {
+                    if (key == null) return false;
+                    if (enable)
+                    {
+                        key.SetValue(AUTOSTART_VALUE_NAME, "\"" + Application.ExecutablePath + "\"");
+                    }
+                    else
+                    {
+                        if (key.GetValue(AUTOSTART_VALUE_NAME) != null)
+                        {
+                            key.DeleteValue(AUTOSTART_VALUE_NAME, false);
+                        }
+                    }
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        private void PersistWindowPosToConfig()
+        {
+            try
+            {
+                Dictionary<string, object> cfg = ReadJsonFile(_configPath) as Dictionary<string, object>;
+                if (cfg == null) cfg = new Dictionary<string, object>();
+                cfg["savedX"] = _savedWinX;
+                cfg["savedY"] = _savedWinY;
+                File.WriteAllText(_configPath, _json.Serialize(cfg), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private void PostWindowPosSaved()
+        {
+            if (!_webReady) return;
+            Dictionary<string, object> p = new Dictionary<string, object>();
+            p["type"] = "windowPosSaved";
+            p["x"] = _savedWinX;
+            p["y"] = _savedWinY;
+            PostJson(p);
         }
 
         private void ApplySavedWindowDefaults()
@@ -1085,6 +1608,38 @@ namespace QingYiDict
                                 Width = (int)Math.Round(lw * _dpr);
                             }
                         }
+                        if (cfg.ContainsKey("closeToTray"))
+                        {
+                            _closeToTray = Convert.ToBoolean(cfg["closeToTray"]);
+                        }
+                        if (cfg.ContainsKey("hotkey"))
+                        {
+                            _hotkeySpec = Convert.ToString(cfg["hotkey"]) ?? "Alt+Q";
+                        }
+                        if (cfg.ContainsKey("startupPosMode"))
+                        {
+                            _startupPosMode = Convert.ToString(cfg["startupPosMode"]) ?? "topRight";
+                        }
+                        if (cfg.ContainsKey("savedX") && cfg["savedX"] != null)
+                        {
+                            _savedWinX = Convert.ToInt32(cfg["savedX"]);
+                        }
+                        if (cfg.ContainsKey("savedY") && cfg["savedY"] != null)
+                        {
+                            _savedWinY = Convert.ToInt32(cfg["savedY"]);
+                        }
+                        if (cfg.ContainsKey("autoCollapseOnBlur"))
+                        {
+                            _autoCollapseOnBlur = Convert.ToBoolean(cfg["autoCollapseOnBlur"]);
+                        }
+                        if (cfg.ContainsKey("selectionMode") && _selectionWatcher != null)
+                        {
+                            _selectionWatcher.SelectionMode = Convert.ToString(cfg["selectionMode"]) ?? "direct";
+                        }
+                        if (cfg.ContainsKey("ignoredApps") && _selectionWatcher != null)
+                        {
+                            _selectionWatcher.SetIgnoredApps(Convert.ToString(cfg["ignoredApps"]));
+                        }
                     }
                 }
             }
@@ -1095,6 +1650,7 @@ namespace QingYiDict
         {
             ContextMenu menu = new ContextMenu();
             menu.MenuItems.Add("显示主窗口", delegate { RestoreAndFocus(); });
+            menu.MenuItems.Add("贴回右上角", delegate { SnapToTopRightAndSave(); });
             _traySelectMenuItem = new MenuItem("鼠标划词翻译", delegate
             {
                 if (_selectionWatcher != null)
@@ -1118,8 +1674,16 @@ namespace QingYiDict
             _trayIcon.DoubleClick += delegate { RestoreAndFocus(); };
         }
 
+        public void HideToTray()
+        {
+            if (_floatingTrigger != null) _floatingTrigger.HideTrigger();
+            if (_selectionWatcher != null) _selectionWatcher.AllowHiddenCapture = true;
+            Hide();
+        }
+
         public void RestoreAndFocus()
         {
+            if (_selectionWatcher != null) _selectionWatcher.AllowHiddenCapture = false;
             if (WindowState == FormWindowState.Minimized)
             {
                 WindowState = FormWindowState.Normal;
@@ -1136,6 +1700,16 @@ namespace QingYiDict
 
         private void CloseAndExit()
         {
+            _exiting = true;
+            if (IsHandleCreated)
+            {
+                try { NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID); } catch { }
+            }
+            if (_floatingTrigger != null)
+            {
+                _floatingTrigger.Dispose();
+                _floatingTrigger = null;
+            }
             if (_selectionWatcher != null)
             {
                 _selectionWatcher.Dispose();
@@ -1152,6 +1726,21 @@ namespace QingYiDict
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (!_exiting && _closeToTray && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            if (IsHandleCreated)
+            {
+                try { NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID); } catch { }
+            }
+            if (_floatingTrigger != null)
+            {
+                _floatingTrigger.Dispose();
+                _floatingTrigger = null;
+            }
             if (_selectionWatcher != null)
             {
                 _selectionWatcher.Dispose();
@@ -1214,6 +1803,11 @@ namespace QingYiDict
             payload["alwaysOnTop"] = TopMost;
             payload["opacity"] = Opacity;
             payload["dpr"] = _dpr;
+            payload["autoStart"] = IsAutoStartEnabled();
+            payload["hotkey"] = _hotkeySpec;
+            payload["hotkeyOk"] = _hotkeyRegistered;
+            payload["windowX"] = Left;
+            payload["windowY"] = Top;
             payload["config"] = ReadJsonFile(_configPath);
             payload["history"] = ReadJsonFile(_historyPath);
             if (!string.IsNullOrEmpty(_initialQuery))
@@ -1279,6 +1873,7 @@ namespace QingYiDict
                 if (type == "drag")
                 {
                     _anchorBottomActive = false;
+                    _isUserDragging = true;
                     NativeMethods.ReleaseCapture();
                     NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, (IntPtr)NativeMethods.HTCAPTION, IntPtr.Zero);
                 }
@@ -1287,6 +1882,10 @@ namespace QingYiDict
                     int cssW = msg.ContainsKey("width") ? Convert.ToInt32(msg["width"]) : 0;
                     int cssH = msg.ContainsKey("height") ? Convert.ToInt32(msg["height"]) : 0;
                     ApplyLogicalSize(cssW, cssH);
+                }
+                else if (type == "snapTopRight")
+                {
+                    SnapToTopRightAndSave();
                 }
                 else if (type == "setOpacity")
                 {
@@ -1297,15 +1896,54 @@ namespace QingYiDict
                 {
                     TopMost = Convert.ToBoolean(msg["value"]);
                 }
+                else if (type == "setCloseToTray")
+                {
+                    _closeToTray = Convert.ToBoolean(msg["value"]);
+                }
+                else if (type == "setHotkey")
+                {
+                    string spec = Convert.ToString(msg["value"]) ?? "off";
+                    ApplyHotkey(spec, true);
+                }
+                else if (type == "setAutoStart")
+                {
+                    bool en = Convert.ToBoolean(msg["value"]);
+                    bool ok = SetAutoStart(en);
+                    Dictionary<string, object> resp = new Dictionary<string, object>();
+                    resp["type"] = "autoStartStatus";
+                    resp["enabled"] = IsAutoStartEnabled();
+                    resp["ok"] = ok;
+                    PostJson(resp);
+                }
                 else if (type == "setSelectionTranslate")
                 {
                     bool en = Convert.ToBoolean(msg["value"]);
                     if (_selectionWatcher != null) _selectionWatcher.Enabled = en;
                     if (_traySelectMenuItem != null) _traySelectMenuItem.Checked = en;
+                    if (!en && _floatingTrigger != null) _floatingTrigger.HideTrigger();
+                }
+                else if (type == "setSelectionMode")
+                {
+                    string mode = Convert.ToString(msg["value"]) ?? "direct";
+                    if (_selectionWatcher != null) _selectionWatcher.SelectionMode = mode;
+                    if (_floatingTrigger != null) _floatingTrigger.HideTrigger();
                 }
                 else if (type == "setSelectionFollow")
                 {
                     _followSelection = Convert.ToBoolean(msg["value"]);
+                }
+                else if (type == "setAutoCollapse")
+                {
+                    _autoCollapseOnBlur = Convert.ToBoolean(msg["value"]);
+                }
+                else if (type == "setIgnoredApps")
+                {
+                    string raw = Convert.ToString(msg["value"]) ?? "";
+                    if (_selectionWatcher != null) _selectionWatcher.SetIgnoredApps(raw);
+                }
+                else if (type == "setStartupPosMode")
+                {
+                    _startupPosMode = Convert.ToString(msg["value"]) ?? "topRight";
                 }
                 else if (type == "cleared")
                 {
@@ -1318,6 +1956,11 @@ namespace QingYiDict
                     {
                         string hex = Convert.ToString(msg["value"]);
                         if (!string.IsNullOrEmpty(hex)) BackColor = ColorTranslator.FromHtml(hex);
+                        if (msg.ContainsKey("accent"))
+                        {
+                            string acc = Convert.ToString(msg["accent"]);
+                            if (!string.IsNullOrEmpty(acc)) _themeAccentColor = ColorTranslator.FromHtml(acc);
+                        }
                     }
                     catch { }
                 }
@@ -1326,6 +1969,17 @@ namespace QingYiDict
                     WindowState = FormWindowState.Minimized;
                 }
                 else if (type == "close")
+                {
+                    if (_closeToTray)
+                    {
+                        HideToTray();
+                    }
+                    else
+                    {
+                        CloseAndExit();
+                    }
+                }
+                else if (type == "exitApp")
                 {
                     CloseAndExit();
                 }

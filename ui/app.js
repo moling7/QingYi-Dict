@@ -9,16 +9,32 @@
     paper: "#faf5eb"
   };
 
+  var THEME_ACCENT = {
+    lavender: "#6c5ce7",
+    frost: "#2563eb",
+    midnight: "#9588ff",
+    mint: "#108e6e",
+    paper: "#a85f2a"
+  };
+
   var DEFAULT_CONFIG = {
     theme: "lavender",
     inputStyle: "pill",
     fontFamily: "default",
+    artFontTitleOnly: false,
     fontSize: "md",
     width: 380,
     maxHeight: 220,
     opacity: 1.0,
     selectionTranslate: true,
+    selectionMode: "direct",
     selectionFollow: true,
+    autoCollapseOnBlur: false,
+    ignoredApps: "",
+    startupPosMode: "topRight",
+    hotkey: "Alt+Q",
+    closeToTray: true,
+    autoStart: false,
     saveHistory: true,
     autoSearch: true,
     alwaysOnTop: false
@@ -45,6 +61,7 @@
   var langBadge = document.getElementById("langBadge");
   var clearBtn = document.getElementById("clearBtn");
   var goBtn = document.getElementById("goBtn");
+  var snapTopRightBtn = document.getElementById("snapTopRightBtn");
   var settingsBtn = document.getElementById("settingsBtn");
   var minBtn = document.getElementById("minBtn");
   var closeBtn = document.getElementById("closeBtn");
@@ -60,8 +77,14 @@
   var resultPanel = document.getElementById("resultPanel");
   var opacitySlider = document.getElementById("opacitySlider");
   var opacityValue = document.getElementById("opacityValue");
+  var artFontTitleOnlyToggle = document.getElementById("artFontTitleOnlyToggle");
   var selectTranslateToggle = document.getElementById("selectTranslateToggle");
   var selectFollowToggle = document.getElementById("selectFollowToggle");
+  var autoCollapseToggle = document.getElementById("autoCollapseToggle");
+  var ignoredAppsInput = document.getElementById("ignoredAppsInput");
+  var hotkeyStatusDesc = document.getElementById("hotkeyStatusDesc");
+  var closeToTrayToggle = document.getElementById("closeToTrayToggle");
+  var autoStartToggle = document.getElementById("autoStartToggle");
   var saveHistoryToggle = document.getElementById("saveHistoryToggle");
   var saveHistoryQuickToggle = document.getElementById("saveHistoryQuickToggle");
   var historyStatusLabel = document.getElementById("historyStatusLabel");
@@ -167,13 +190,23 @@
     document.body.setAttribute("data-input", cfg.inputStyle);
     document.body.setAttribute("data-size", cfg.fontSize);
     document.body.setAttribute("data-font", cfg.fontFamily || "default");
+    document.body.setAttribute("data-body-standard", cfg.artFontTitleOnly ? "true" : "false");
     document.documentElement.style.setProperty("--result-max-h", (cfg.maxHeight || 220) + "px");
 
-    postHost({ type: "setBackColor", value: THEME_BG[cfg.theme] || THEME_BG.lavender });
+    postHost({
+      type: "setBackColor",
+      value: THEME_BG[cfg.theme] || THEME_BG.lavender,
+      accent: THEME_ACCENT[cfg.theme] || THEME_ACCENT.lavender
+    });
     postHost({ type: "setOpacity", value: cfg.opacity });
     postHost({ type: "setTopMost", value: !!cfg.alwaysOnTop });
     postHost({ type: "setSelectionTranslate", value: cfg.selectionTranslate !== false });
+    postHost({ type: "setSelectionMode", value: cfg.selectionMode || "direct" });
     postHost({ type: "setSelectionFollow", value: cfg.selectionFollow !== false });
+    postHost({ type: "setAutoCollapse", value: !!cfg.autoCollapseOnBlur });
+    postHost({ type: "setIgnoredApps", value: cfg.ignoredApps || "" });
+    postHost({ type: "setStartupPosMode", value: cfg.startupPosMode || "topRight" });
+    postHost({ type: "setCloseToTray", value: cfg.closeToTray !== false });
 
     // Sync controls UI
     document.querySelectorAll("#themeGrid .theme-chip").forEach(function (el) {
@@ -194,14 +227,32 @@
     document.querySelectorAll("#heightGroup .seg-btn").forEach(function (el) {
       el.classList.toggle("active", Number(el.getAttribute("data-maxh")) === Number(cfg.maxHeight || 220));
     });
+    document.querySelectorAll("#selectionModeGroup .seg-btn").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-selmode") === (cfg.selectionMode || "direct"));
+    });
+    document.querySelectorAll("#startupPosGroup .seg-btn").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-posmode") === (cfg.startupPosMode || "topRight"));
+    });
+    document.querySelectorAll("#hotkeyGroup .seg-btn").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-hotkey") === (cfg.hotkey || "Alt+Q"));
+    });
 
     var pct = Math.round(cfg.opacity * 100);
     opacitySlider.value = String(pct);
     opacityValue.textContent = pct + "%";
     var selOn = cfg.selectionTranslate !== false;
     var histOn = cfg.saveHistory !== false;
+    var trayOn = cfg.closeToTray !== false;
+    artFontTitleOnlyToggle.checked = !!cfg.artFontTitleOnly;
     selectTranslateToggle.checked = selOn;
     selectFollowToggle.checked = cfg.selectionFollow !== false;
+    autoCollapseToggle.checked = !!cfg.autoCollapseOnBlur;
+    if (document.activeElement !== ignoredAppsInput) {
+      ignoredAppsInput.value = cfg.ignoredApps || "";
+    }
+    closeToTrayToggle.checked = trayOn;
+    closeBtn.title = trayOn ? "隐藏到托盘" : "退出轻译";
+    autoStartToggle.checked = !!cfg.autoStart;
     saveHistoryToggle.checked = histOn;
     saveHistoryQuickToggle.checked = histOn;
     historyStatusLabel.textContent = histOn ? "最近查询记录" : "最近查询记录（已暂停记录）";
@@ -1020,6 +1071,10 @@
     renderHistory();
   });
 
+  snapTopRightBtn.addEventListener("click", function () {
+    postHost({ type: "snapTopRight" });
+    showToast("已贴回右上角");
+  });
   minBtn.addEventListener("click", function () { postHost({ type: "minimize" }); });
   closeBtn.addEventListener("click", function () { postHost({ type: "close" }); });
 
@@ -1087,6 +1142,63 @@
     applyConfig(true);
   });
 
+  artFontTitleOnlyToggle.addEventListener("change", function () {
+    state.config.artFontTitleOnly = artFontTitleOnlyToggle.checked;
+    applyConfig(true);
+    showToast(artFontTitleOnlyToggle.checked ? "正文已切换标准清晰字体" : "全局使用统一字体");
+  });
+
+  document.getElementById("selectionModeGroup").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-selmode]");
+    if (!btn) return;
+    state.config.selectionMode = btn.getAttribute("data-selmode");
+    applyConfig(true);
+    var labelMap = { direct: "直接划词翻译", icon: "悬浮译标模式", ctrl: "按住 Ctrl 划词" };
+    showToast("已切至: " + (labelMap[state.config.selectionMode] || "直接划词"));
+  });
+
+  autoCollapseToggle.addEventListener("change", function () {
+    state.config.autoCollapseOnBlur = autoCollapseToggle.checked;
+    applyConfig(true);
+  });
+
+  var ignoreSaveTimer = null;
+  ignoredAppsInput.addEventListener("input", function () {
+    state.config.ignoredApps = ignoredAppsInput.value;
+    postHost({ type: "setIgnoredApps", value: ignoredAppsInput.value });
+    clearTimeout(ignoreSaveTimer);
+    ignoreSaveTimer = setTimeout(function () {
+      postHost({ type: "saveConfig", data: state.config });
+    }, 450);
+  });
+
+  document.getElementById("startupPosGroup").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-posmode]");
+    if (!btn) return;
+    state.config.startupPosMode = btn.getAttribute("data-posmode");
+    applyConfig(true);
+  });
+
+  document.getElementById("hotkeyGroup").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-hotkey]");
+    if (!btn) return;
+    var spec = btn.getAttribute("data-hotkey");
+    state.config.hotkey = spec;
+    postHost({ type: "setHotkey", value: spec });
+    applyConfig(true);
+  });
+
+  closeToTrayToggle.addEventListener("change", function () {
+    state.config.closeToTray = closeToTrayToggle.checked;
+    applyConfig(true);
+  });
+
+  autoStartToggle.addEventListener("change", function () {
+    state.config.autoStart = autoStartToggle.checked;
+    postHost({ type: "setAutoStart", value: autoStartToggle.checked });
+    applyConfig(true);
+  });
+
   function onHistoryToggleChanged(checked) {
     state.config.saveHistory = checked;
     applyConfig(true);
@@ -1121,9 +1233,18 @@
         if (msg.config && typeof msg.config === "object") {
           state.config = Object.assign({}, DEFAULT_CONFIG, msg.config);
         }
+        if (msg.autoStart !== undefined) {
+          state.config.autoStart = !!msg.autoStart;
+        }
+        if (msg.hotkey) {
+          state.config.hotkey = msg.hotkey;
+        }
+        if (msg.windowX !== undefined) state.config.savedX = msg.windowX;
+        if (msg.windowY !== undefined) state.config.savedY = msg.windowY;
         if (Array.isArray(msg.history)) {
           state.history = msg.history;
         }
+        updateHotkeyHint(msg.hotkey, msg.hotkeyOk !== false);
         applyConfig(false);
         if (msg.initialQuery) {
           searchInput.value = msg.initialQuery;
@@ -1131,6 +1252,31 @@
           triggerLookup(msg.initialQuery);
         } else {
           searchInput.focus();
+        }
+      } else if (msg.type === "hotkeyStatus") {
+        updateHotkeyHint(msg.spec, !!msg.ok);
+        if (msg.spec && msg.spec !== "off" && !msg.ok) {
+          showToast(msg.spec + " 已被其他软件占用，请换一个组合");
+        } else if (msg.spec && msg.spec !== "off" && msg.ok) {
+          showToast("全局快捷键已设为 " + msg.spec);
+        } else if (msg.spec === "off") {
+          showToast("已关闭全局快捷键");
+        }
+      } else if (msg.type === "autoStartStatus") {
+        state.config.autoStart = !!msg.enabled;
+        autoStartToggle.checked = !!msg.enabled;
+        if (msg.ok) {
+          showToast(msg.enabled ? "已开启开机自启动" : "已取消开机自启动");
+        }
+      } else if (msg.type === "windowPosSaved") {
+        state.config.savedX = msg.x;
+        state.config.savedY = msg.y;
+      } else if (msg.type === "collapseOverlay") {
+        if (state.settingsOpen) toggleSettingsPanel(false);
+        if (!suggestPanel.classList.contains("hidden")) hideSuggestions();
+        if (!resultPanel.classList.contains("hidden")) {
+          resultPanel.classList.add("hidden");
+          syncWindowSize();
         }
       } else if (msg.type === "lookupResult") {
         renderLookupResult(msg);
@@ -1167,8 +1313,23 @@
         applyConfig(true);
       } else if (msg.type === "focusInput") {
         searchInput.focus();
+        searchInput.select();
       }
     });
+  }
+
+  function updateHotkeyHint(spec, ok) {
+    if (!hotkeyStatusDesc) return;
+    if (!spec || spec === "off") {
+      hotkeyStatusDesc.textContent = "全局快捷键已关闭，可通过托盘图标随时打开";
+      hotkeyStatusDesc.classList.remove("warn");
+    } else if (!ok) {
+      hotkeyStatusDesc.textContent = spec + " 注册失败（可能被其他程序占用），建议换用其他组合";
+      hotkeyStatusDesc.classList.add("warn");
+    } else {
+      hotkeyStatusDesc.textContent = "已生效：按 " + spec + " 一键显示/隐藏轻译并聚焦输入";
+      hotkeyStatusDesc.classList.remove("warn");
+    }
   }
 
   applyConfig(false);

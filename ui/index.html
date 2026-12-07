@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>轻译双语词典 · QingYi</title>
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <link rel="stylesheet" href="styles.css?v=10" />
 </head>
 <body data-theme="lavender" data-input="pill" data-size="md" data-font="default">
   <div id="app" class="app-shell">
     <!-- Minimalist Top Bar (Draggable) -->
     <header class="top-bar" id="topBar">
       <div class="brand">
-        <img src="https://app.local/assets/avatar_icon.png?v=5" alt="轻译头像" class="avatar" id="avatarBtn" title="轻译双语词典" />
+        <img src="https://app.local/assets/avatar_badge.png?v=1" alt="轻译头像" class="avatar" id="avatarBtn" title="轻译双语词典" />
         <div class="brand-text">
           <span class="brand-name">轻译</span>
           <span class="brand-badge" id="langBadge">EN ⇄ 中</span>
@@ -19,7 +19,14 @@
       </div>
 
       <div class="top-actions" data-no-drag="true">
-        <button class="icon-btn" id="settingsBtn" title="设置（外观 / 划词 / 置顶 / 历史）">
+        <button class="icon-btn" id="snapTopRightBtn" title="贴回右上角">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <path d="M13 7h4v4"></path>
+            <path d="M17 7l-6 6"></path>
+          </svg>
+        </button>
+        <button class="icon-btn" id="settingsBtn" title="设置（外观 / 划词 / 热键 / 历史）">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
             <circle cx="12" cy="12" r="3"></circle>
@@ -108,12 +115,26 @@
           <div class="style-label">字体风格</div>
           <div class="theme-grid" id="fontGrid">
             <button class="theme-chip" data-font="default">默认雅黑</button>
-            <button class="theme-chip" data-font="noto">思源黑体</button>
-            <button class="theme-chip" data-font="serif">书香宋体</button>
-            <button class="theme-chip" data-font="kaiti">清雅楷体</button>
-            <button class="theme-chip" data-font="round">圆润幼圆</button>
-            <button class="theme-chip" data-font="mono">极客等宽</button>
+            <button class="theme-chip" data-font="kuaile" style="font-family:'ZCOOLKuaiLeLocal','YouYuan',sans-serif;">奶酪快乐</button>
+            <button class="theme-chip" data-font="huangyou" style="font-family:'ZCOOLHuangYouLocal','YouYuan',sans-serif;">奶油黄油</button>
+            <button class="theme-chip" data-font="round" style="font-family:'YouYuan',sans-serif;">圆润幼圆</button>
+            <button class="theme-chip" data-font="xingkai" style="font-family:'STXingkai','华文行楷',cursive;">华文行楷</button>
+            <button class="theme-chip" data-font="liti" style="font-family:'STLiti','华文隶书','LiSu',serif;">古风隶书</button>
+            <button class="theme-chip" data-font="xinwei" style="font-family:'STXinwei','华文新魏',serif;">华文新魏</button>
+            <button class="theme-chip" data-font="hupo" style="font-family:'STHupo','华文琥珀',sans-serif;">华文琥珀</button>
+            <button class="theme-chip" data-font="caiyun" style="font-family:'STCaiyun','华文彩云',sans-serif;">华文彩云</button>
+            <button class="theme-chip" data-font="kaiti" style="font-family:'STKaiti','KaiTi',serif;">清雅楷体</button>
+            <button class="theme-chip" data-font="serif" style="font-family:'Noto Serif SC','STSong',serif;">书香宋体</button>
+            <button class="theme-chip" data-font="noto" style="font-family:'Noto Sans SC','DengXian',sans-serif;">思源黑体</button>
+            <button class="theme-chip" data-font="mono" style="font-family:'Cascadia Code','Consolas',monospace;">极客等宽</button>
           </div>
+          <label class="setting-row compact-row">
+            <div class="setting-info">
+              <span class="setting-name">仅标题用艺术字</span>
+              <span class="setting-desc">顶栏与词头保留艺术体，释义与例句使用标准清晰字体</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="artFontTitleOnlyToggle" />
+          </label>
         </div>
 
         <div class="style-row">
@@ -170,10 +191,23 @@
           <label class="setting-row">
             <div class="setting-info">
               <span class="setting-name">鼠标划词即译</span>
-              <span class="setting-desc">拖选或双击文字时自动填入并翻译</span>
+              <span class="setting-desc">启用外部拖选或双击自动取词翻译</span>
             </div>
             <input type="checkbox" class="switch-input" id="selectTranslateToggle" checked />
           </label>
+
+          <div class="setting-block">
+            <div class="setting-info">
+              <span class="setting-name">划词触发模式（防误触）</span>
+              <span class="setting-desc">“悬浮译标”需点击小图标再译；“按住Ctrl”仅按Ctrl拖选触发</span>
+            </div>
+            <div class="seg-group" id="selectionModeGroup">
+              <button class="seg-btn" data-selmode="direct">直接翻译</button>
+              <button class="seg-btn" data-selmode="icon">悬浮译标</button>
+              <button class="seg-btn" data-selmode="ctrl">按住Ctrl</button>
+            </div>
+          </div>
+
           <label class="setting-row">
             <div class="setting-info">
               <span class="setting-name">框跟随选中文字</span>
@@ -181,6 +215,55 @@
             </div>
             <input type="checkbox" class="switch-input" id="selectFollowToggle" checked />
           </label>
+
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">失焦自动收起结果</span>
+              <span class="setting-desc">点击软件外部时自动收起释义面板</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="autoCollapseToggle" />
+          </label>
+
+          <div class="setting-block">
+            <div class="setting-info">
+              <span class="setting-name">划词忽略应用（进程名）</span>
+              <span class="setting-desc">在这些软件内不触发划词，多个用英文逗号分隔</span>
+            </div>
+            <input type="text" class="mini-text-input" id="ignoredAppsInput" placeholder="例: Code, devenv, WeChat" autocomplete="off" spellcheck="false" />
+          </div>
+
+          <div class="setting-block">
+            <div class="setting-info">
+              <span class="setting-name">启动时窗口位置</span>
+              <span class="setting-desc">选择启动贴合右上角，或记住上次拖动位置</span>
+            </div>
+            <div class="seg-group" id="startupPosGroup">
+              <button class="seg-btn" data-posmode="topRight">贴合右上角</button>
+              <button class="seg-btn" data-posmode="remember">记住上次位置</button>
+            </div>
+          </div>
+
+          <div class="setting-block">
+            <div class="setting-info">
+              <span class="setting-name">全局呼出 / 隐藏快捷键</span>
+              <span class="setting-desc" id="hotkeyStatusDesc">随时按下热键显示/隐藏轻译窗口并聚焦搜索</span>
+            </div>
+            <div class="seg-group" id="hotkeyGroup">
+              <button class="seg-btn" data-hotkey="Alt+Q">Alt+Q</button>
+              <button class="seg-btn" data-hotkey="Alt+Space">Alt+Space</button>
+              <button class="seg-btn" data-hotkey="Ctrl+Alt+Q">Ctrl+Alt+Q</button>
+              <button class="seg-btn" data-hotkey="off">关闭</button>
+            </div>
+          </div>
+
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">点击关闭隐藏到托盘</span>
+              <span class="setting-desc">点右上角 × 后常驻托盘待命（右键托盘可退出）</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="closeToTrayToggle" checked />
+          </label>
+
           <label class="setting-row">
             <div class="setting-info">
               <span class="setting-name">输入实时翻译</span>
@@ -188,6 +271,7 @@
             </div>
             <input type="checkbox" class="switch-input" id="autoSearchToggle" checked />
           </label>
+
           <label class="setting-row">
             <div class="setting-info">
               <span class="setting-name">记录查询历史</span>
@@ -195,12 +279,21 @@
             </div>
             <input type="checkbox" class="switch-input" id="saveHistoryToggle" checked />
           </label>
+
           <label class="setting-row">
             <div class="setting-info">
               <span class="setting-name">窗口始终置顶</span>
               <span class="setting-desc">保持翻译框悬浮在其他窗口最上方</span>
             </div>
             <input type="checkbox" class="switch-input" id="alwaysOnTopToggle" />
+          </label>
+
+          <label class="setting-row">
+            <div class="setting-info">
+              <span class="setting-name">开机自动启动</span>
+              <span class="setting-desc">登录 Windows 时自动在后台开启轻译</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="autoStartToggle" />
           </label>
         </div>
       </div>
@@ -229,6 +322,6 @@
   </div>
 
   <div class="toast hidden" id="toast">已复制</div>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
