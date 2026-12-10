@@ -28,8 +28,10 @@
     opacity: 1.0,
     selectionTranslate: true,
     selectionMode: "direct",
+    selectionLang: "both",
     selectionFollow: true,
     autoCollapseOnBlur: false,
+    autoTopOnHold: true,
     ignoredApps: "",
     startupPosMode: "topRight",
     hotkey: "Alt+Q",
@@ -51,7 +53,8 @@
     settingsOpen: false,
     settingsTab: "appearance",
     suggestItems: [],
-    suggestIndex: -1
+    suggestIndex: -1,
+    hostReady: false
   };
 
   var appEl = document.getElementById("app");
@@ -80,7 +83,9 @@
   var artFontTitleOnlyToggle = document.getElementById("artFontTitleOnlyToggle");
   var selectTranslateToggle = document.getElementById("selectTranslateToggle");
   var selectFollowToggle = document.getElementById("selectFollowToggle");
+  var selectionLangDesc = document.getElementById("selectionLangDesc");
   var autoCollapseToggle = document.getElementById("autoCollapseToggle");
+  var autoTopOnHoldToggle = document.getElementById("autoTopOnHoldToggle");
   var ignoredAppsInput = document.getElementById("ignoredAppsInput");
   var hotkeyStatusDesc = document.getElementById("hotkeyStatusDesc");
   var closeToTrayToggle = document.getElementById("closeToTrayToggle");
@@ -193,20 +198,24 @@
     document.body.setAttribute("data-body-standard", cfg.artFontTitleOnly ? "true" : "false");
     document.documentElement.style.setProperty("--result-max-h", (cfg.maxHeight || 220) + "px");
 
-    postHost({
-      type: "setBackColor",
-      value: THEME_BG[cfg.theme] || THEME_BG.lavender,
-      accent: THEME_ACCENT[cfg.theme] || THEME_ACCENT.lavender
-    });
-    postHost({ type: "setOpacity", value: cfg.opacity });
-    postHost({ type: "setTopMost", value: !!cfg.alwaysOnTop });
-    postHost({ type: "setSelectionTranslate", value: cfg.selectionTranslate !== false });
-    postHost({ type: "setSelectionMode", value: cfg.selectionMode || "direct" });
-    postHost({ type: "setSelectionFollow", value: cfg.selectionFollow !== false });
-    postHost({ type: "setAutoCollapse", value: !!cfg.autoCollapseOnBlur });
-    postHost({ type: "setIgnoredApps", value: cfg.ignoredApps || "" });
-    postHost({ type: "setStartupPosMode", value: cfg.startupPosMode || "topRight" });
-    postHost({ type: "setCloseToTray", value: cfg.closeToTray !== false });
+    if (state.hostReady) {
+      postHost({
+        type: "setBackColor",
+        value: THEME_BG[cfg.theme] || THEME_BG.lavender,
+        accent: THEME_ACCENT[cfg.theme] || THEME_ACCENT.lavender
+      });
+      postHost({ type: "setOpacity", value: cfg.opacity });
+      postHost({ type: "setTopMost", value: !!cfg.alwaysOnTop });
+      postHost({ type: "setSelectionTranslate", value: cfg.selectionTranslate !== false });
+      postHost({ type: "setSelectionMode", value: cfg.selectionMode || "direct" });
+      postHost({ type: "setSelectionLang", value: cfg.selectionLang || "both" });
+      postHost({ type: "setSelectionFollow", value: cfg.selectionFollow !== false });
+      postHost({ type: "setAutoCollapse", value: !!cfg.autoCollapseOnBlur });
+      postHost({ type: "setAutoTopOnHold", value: cfg.autoTopOnHold !== false });
+      postHost({ type: "setIgnoredApps", value: cfg.ignoredApps || "" });
+      postHost({ type: "setStartupPosMode", value: cfg.startupPosMode || "topRight" });
+      postHost({ type: "setCloseToTray", value: cfg.closeToTray !== false });
+    }
 
     // Sync controls UI
     document.querySelectorAll("#themeGrid .theme-chip").forEach(function (el) {
@@ -230,6 +239,11 @@
     document.querySelectorAll("#selectionModeGroup .seg-btn").forEach(function (el) {
       el.classList.toggle("active", el.getAttribute("data-selmode") === (cfg.selectionMode || "direct"));
     });
+    document.querySelectorAll("#selectionLangGroup .seg-btn").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-sellang") === (cfg.selectionLang || "both"));
+    });
+    updateSelectionLangHint(cfg.selectionLang || "both");
+    updateDetectBadge(searchInput.value.trim());
     document.querySelectorAll("#startupPosGroup .seg-btn").forEach(function (el) {
       el.classList.toggle("active", el.getAttribute("data-posmode") === (cfg.startupPosMode || "topRight"));
     });
@@ -247,6 +261,7 @@
     selectTranslateToggle.checked = selOn;
     selectFollowToggle.checked = cfg.selectionFollow !== false;
     autoCollapseToggle.checked = !!cfg.autoCollapseOnBlur;
+    autoTopOnHoldToggle.checked = cfg.autoTopOnHold !== false;
     if (document.activeElement !== ignoredAppsInput) {
       ignoredAppsInput.value = cfg.ignoredApps || "";
     }
@@ -325,7 +340,10 @@
     if (!val) {
       detectPill.textContent = "";
       detectPill.classList.add("hidden");
-      langBadge.textContent = "EN ⇄ 中";
+      var sLang = (state.config && state.config.selectionLang) || "both";
+      if (sLang === "zh") langBadge.textContent = "划词·中→EN";
+      else if (sLang === "en") langBadge.textContent = "划词·EN→中";
+      else langBadge.textContent = "EN ⇄ 中";
       clearBtn.classList.add("hidden");
       return;
     }
@@ -1157,8 +1175,22 @@
     showToast("已切至: " + (labelMap[state.config.selectionMode] || "直接划词"));
   });
 
+  document.getElementById("selectionLangGroup").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-sellang]");
+    if (!btn) return;
+    state.config.selectionLang = btn.getAttribute("data-sellang");
+    applyConfig(true);
+    var langMap = { both: "中英双语均识别", zh: "划词仅识别中文", en: "划词只识别英文" };
+    showToast(langMap[state.config.selectionLang] || "中英双语均识别");
+  });
+
   autoCollapseToggle.addEventListener("change", function () {
     state.config.autoCollapseOnBlur = autoCollapseToggle.checked;
+    applyConfig(true);
+  });
+
+  autoTopOnHoldToggle.addEventListener("change", function () {
+    state.config.autoTopOnHold = autoTopOnHoldToggle.checked;
     applyConfig(true);
   });
 
@@ -1230,8 +1262,12 @@
       if (!msg || !msg.type) return;
 
       if (msg.type === "initState") {
+        state.hostReady = true;
         if (msg.config && typeof msg.config === "object") {
           state.config = Object.assign({}, DEFAULT_CONFIG, msg.config);
+        }
+        if (msg.startupHoldPromoted) {
+          state.config.alwaysOnTop = true;
         }
         if (msg.autoStart !== undefined) {
           state.config.autoStart = !!msg.autoStart;
@@ -1308,6 +1344,11 @@
         state.config.selectionTranslate = !!msg.value;
         applyConfig(true);
         showToast(state.config.selectionTranslate ? "已开启鼠标划词翻译" : "已暂停鼠标划词翻译");
+      } else if (msg.type === "selectionLangChanged") {
+        state.config.selectionLang = msg.value || "both";
+        applyConfig(true);
+        var langMap = { both: "划词识别：中英双语", zh: "划词仅识别中文", en: "划词只识别英文" };
+        showToast(langMap[state.config.selectionLang] || "划词识别：中英双语");
       } else if (msg.type === "topMostChanged") {
         state.config.alwaysOnTop = !!msg.value;
         applyConfig(true);
@@ -1316,6 +1357,17 @@
         searchInput.select();
       }
     });
+  }
+
+  function updateSelectionLangHint(lang) {
+    if (!selectionLangDesc) return;
+    if (lang === "zh") {
+      selectionLangDesc.textContent = "当前：仅识别含中文的内容进行中译英（忽略纯英文划词）";
+    } else if (lang === "en") {
+      selectionLangDesc.textContent = "当前：只识别纯英文单词或句子进行英译中（忽略含中文划词）";
+    } else {
+      selectionLangDesc.textContent = "当前：中英双语均识别并自动互译";
+    }
   }
 
   function updateHotkeyHint(spec, ok) {

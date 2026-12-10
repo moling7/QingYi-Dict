@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>轻译双语词典 · QingYi</title>
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=11" />
 </head>
 <body data-theme="lavender" data-input="pill" data-size="md" data-font="default">
   <div id="app" class="app-shell">
@@ -208,6 +208,18 @@
             </div>
           </div>
 
+          <div class="setting-block">
+            <div class="setting-info">
+              <span class="setting-name">按住划词识别语言</span>
+              <span class="setting-desc" id="selectionLangDesc">当前：中英双语均识别并自动互译</span>
+            </div>
+            <div class="seg-group" id="selectionLangGroup">
+              <button class="seg-btn" data-sellang="both">中英双语</button>
+              <button class="seg-btn" data-sellang="zh">识别中文</button>
+              <button class="seg-btn" data-sellang="en">只识别英文</button>
+            </div>
+          </div>
+
           <label class="setting-row">
             <div class="setting-info">
               <span class="setting-name">框跟随选中文字</span>
@@ -282,6 +294,14 @@
 
           <label class="setting-row">
             <div class="setting-info">
+              <span class="setting-name">启动/按住鼠标自动置顶</span>
+              <span class="setting-desc">软件启动时或按住鼠标期间自动置顶，避免留在底层</span>
+            </div>
+            <input type="checkbox" class="switch-input" id="autoTopOnHoldToggle" checked />
+          </label>
+
+          <label class="setting-row">
+            <div class="setting-info">
               <span class="setting-name">窗口始终置顶</span>
               <span class="setting-desc">保持翻译框悬浮在其他窗口最上方</span>
             </div>
@@ -322,6 +342,6 @@
   </div>
 
   <div class="toast hidden" id="toast">已复制</div>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

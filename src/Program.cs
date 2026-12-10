@@ -62,6 +62,8 @@ namespace QingYiDict
 
         public static readonly IntPtr HWND_TOP = IntPtr.Zero;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+        public const int WS_EX_TOPMOST = 0x00000008;
         public const uint SWP_NOSIZE = 0x0001;
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOACTIVATE = 0x0010;
@@ -211,19 +213,25 @@ namespace QingYiDict
         private int _lastUpTick = 0;
 
         private System.Threading.Timer _settleTimer;
+        private System.Threading.Timer _holdTimer;
         private int _busy = 0;
         private string _lastDelivered = "";
         private int _lastDeliveredTick = 0;
         private bool _ctrlAtDown = false;
+        private bool _holdArmed = false;
+        private NativeMethods.POINT _holdDownPt;
         private IntPtr _triggerHwnd = IntPtr.Zero;
         private readonly object _ignoreLock = new object();
         private HashSet<string> _ignoredApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public volatile bool Enabled = true;
         public volatile bool AllowHiddenCapture = false;
+        public volatile bool AutoTopOnHold = true;
         public volatile string SelectionMode = "direct";
+        public volatile string SelectionLang = "both";
         public event Action<SelectionCapturedInfo> SelectionCaptured;
         public event Action OutsideClickDetected;
+        public event Action MouseHoldDetected;
 
         public void SetTriggerHwnd(IntPtr hwnd)
         {
@@ -327,6 +335,13 @@ namespace QingYiDict
                         {
                             try { _owner.BeginInvoke(outside); } catch { }
                         }
+
+                        if (AutoTopOnHold && _owner.Visible && _owner.WindowState != FormWindowState.Minimized)
+                        {
+                            _holdArmed = true;
+                            _holdDownPt = hs.pt;
+                            StartHoldTimer();
+                        }
                     }
 
                     bool canCapture = Enabled && _owner.WindowState != FormWindowState.Minimized && (_owner.Visible || AllowHiddenCapture);
@@ -346,6 +361,16 @@ namespace QingYiDict
                 }
                 else if (msg == NativeMethods.WM_MOUSEMOVE)
                 {
+                    if (_holdArmed)
+                    {
+                        NativeMethods.MSLLHOOKSTRUCT hs = (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
+                        int hdx = hs.pt.x - _holdDownPt.x;
+                        int hdy = hs.pt.y - _holdDownPt.y;
+                        if ((long)hdx * hdx + (long)hdy * hdy >= 16)
+                        {
+                            TriggerHoldPromote();
+                        }
+                    }
                     if (_isDown && !_sawIBeam && IsCursorCurrentlyIBeam())
                     {
                         _sawIBeam = true;
@@ -353,6 +378,8 @@ namespace QingYiDict
                 }
                 else if (msg == NativeMethods.WM_LBUTTONUP)
                 {
+                    _holdArmed = false;
+                    CancelHoldTimer();
                     if (_isDown)
                     {
                         _isDown = false;
@@ -413,6 +440,38 @@ namespace QingYiDict
                 }
             }
             return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+        }
+
+        private void StartHoldTimer()
+        {
+            CancelHoldTimer();
+            _holdTimer = new System.Threading.Timer(delegate
+            {
+                if (_holdArmed && (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0)
+                {
+                    TriggerHoldPromote();
+                }
+            }, null, 95, Timeout.Infinite);
+        }
+
+        private void CancelHoldTimer()
+        {
+            if (_holdTimer != null)
+            {
+                _holdTimer.Dispose();
+                _holdTimer = null;
+            }
+        }
+
+        private void TriggerHoldPromote()
+        {
+            _holdArmed = false;
+            CancelHoldTimer();
+            Action handler = MouseHoldDetected;
+            if (handler != null && _owner != null && !_owner.IsDisposed)
+            {
+                try { _owner.BeginInvoke(handler); } catch { }
+            }
         }
 
         private void ScheduleCapture(IntPtr targetRoot, uint targetPid, bool sawIBeam, bool inContentArea, Point downPt, Point upPt)
@@ -674,7 +733,7 @@ namespace QingYiDict
             return captured ?? "";
         }
 
-        private static string NormalizeValidQuery(string raw)
+        private static string NormalizeValidQuery(string raw, string langFilter)
         {
             if (string.IsNullOrEmpty(raw)) return "";
             string s = Regex.Replace(raw.Trim(), "[\\r\\n\\t]+", " ").Trim();
@@ -688,17 +747,25 @@ namespace QingYiDict
                 return "";
             }
 
-            bool hasLetterOrCjk = false;
+            int enCount = 0;
+            int zhCount = 0;
             for (int i = 0; i < s.Length; i++)
             {
                 char c = s[i];
-                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '\u4e00' && c <= '\u9fff'))
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
                 {
-                    hasLetterOrCjk = true;
-                    break;
+                    enCount++;
+                }
+                else if (c >= '\u4e00' && c <= '\u9fff')
+                {
+                    zhCount++;
                 }
             }
-            return hasLetterOrCjk ? s : "";
+
+            if (enCount == 0 && zhCount == 0) return "";
+            if (langFilter == "zh") return zhCount > 0 ? s : "";
+            if (langFilter == "en") return (enCount > 0 && zhCount == 0) ? s : "";
+            return s;
         }
 
         private void RunCaptureWorker(IntPtr targetRoot, uint targetPid, bool sawIBeam, bool inContentArea, Point downPt, Point upPt)
@@ -735,7 +802,7 @@ namespace QingYiDict
                     selBounds = Rectangle.Empty;
                 }
 
-                string clean = NormalizeValidQuery(text);
+                string clean = NormalizeValidQuery(text, SelectionLang);
                 if (string.IsNullOrEmpty(clean)) return;
 
                 int now = Environment.TickCount;
@@ -778,6 +845,7 @@ namespace QingYiDict
 
         public void Dispose()
         {
+            CancelHoldTimer();
             if (_settleTimer != null)
             {
                 _settleTimer.Dispose();
@@ -1186,6 +1254,9 @@ namespace QingYiDict
         private SelectionWatcher _selectionWatcher;
         private FloatingTriggerForm _floatingTrigger;
         private MenuItem _traySelectMenuItem;
+        private MenuItem _trayLangBothItem;
+        private MenuItem _trayLangZhItem;
+        private MenuItem _trayLangEnItem;
         private bool _webReady = false;
         private double _dpr = 1.0;
         private readonly string _initialQuery;
@@ -1201,6 +1272,11 @@ namespace QingYiDict
         private int _savedWinX = int.MinValue;
         private int _savedWinY = int.MinValue;
         private bool _autoCollapseOnBlur = false;
+        private bool _autoTopOnHold = true;
+        private bool _desiredTopMost = false;
+        private bool _startupHoldPromoted = false;
+        private System.Windows.Forms.Timer _startupTopCheckTimer;
+        private int _startupTopCheckTicks = 0;
         private bool _isUserDragging = false;
         private Color _themeAccentColor = Color.FromArgb(108, 92, 231);
 
@@ -1242,6 +1318,7 @@ namespace QingYiDict
             _selectionWatcher = new SelectionWatcher(this);
             _selectionWatcher.SelectionCaptured += OnExternalSelectionCaptured;
             _selectionWatcher.OutsideClickDetected += OnOutsideMouseDown;
+            _selectionWatcher.MouseHoldDetected += OnMouseHoldDetected;
 
             string badgePath = Path.Combine(_baseDir, "assets", "avatar_badge.png");
             _floatingTrigger = new FloatingTriggerForm(badgePath);
@@ -1249,12 +1326,41 @@ namespace QingYiDict
             {
                 DeliverSelectionToMainForm(info);
             };
-            IntPtr triggerHandle = _floatingTrigger.Handle;
-            _selectionWatcher.SetTriggerHwnd(triggerHandle);
 
             ApplySavedWindowDefaults();
             ApplyStartupPosition();
             InitTray();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                if (_desiredTopMost)
+                {
+                    cp.ExStyle |= NativeMethods.WS_EX_TOPMOST;
+                }
+                return cp;
+            }
+        }
+
+        private void ApplyDesiredTopMost(bool enable)
+        {
+            _desiredTopMost = enable;
+            if (TopMost != enable)
+            {
+                TopMost = enable;
+            }
+            if (IsHandleCreated)
+            {
+                NativeMethods.SetWindowPos(
+                    Handle,
+                    enable ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                );
+            }
         }
 
         private void ApplyStartupPosition()
@@ -1324,6 +1430,39 @@ namespace QingYiDict
             });
         }
 
+        private void OnMouseHoldDetected()
+        {
+            if (_autoTopOnHold && Visible && WindowState != FormWindowState.Minimized)
+            {
+                PromoteTopMostNoActivate(true);
+            }
+        }
+
+        private void CheckStartupMouseHoldTopMost()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (_autoTopOnHold && (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LBUTTON) & 0x8000) != 0)
+            {
+                _startupHoldPromoted = true;
+                PromoteTopMostNoActivate(true);
+            }
+            else if (_desiredTopMost || TopMost)
+            {
+                ApplyDesiredTopMost(true);
+            }
+        }
+
+        private void PromoteTopMostNoActivate(bool notifyUi)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            bool changed = !_desiredTopMost || !TopMost;
+            ApplyDesiredTopMost(true);
+            if (changed && notifyUi && _webReady)
+            {
+                PostSimpleEvent("topMostChanged", true);
+            }
+        }
+
         private void DeliverSelectionToMainForm(SelectionCapturedInfo info)
         {
             if (IsDisposed || !_webReady || info == null || string.IsNullOrEmpty(info.Text)) return;
@@ -1335,6 +1474,10 @@ namespace QingYiDict
             if (_selectionWatcher != null)
             {
                 _selectionWatcher.AllowHiddenCapture = false;
+            }
+            if (_autoTopOnHold)
+            {
+                PromoteTopMostNoActivate(true);
             }
 
             if (_followSelection)
@@ -1398,8 +1541,29 @@ namespace QingYiDict
             if (!_wvInitialized)
             {
                 _wvInitialized = true;
+                if (_floatingTrigger != null)
+                {
+                    _selectionWatcher.SetTriggerHwnd(_floatingTrigger.Handle);
+                }
                 InitWebView();
                 _selectionWatcher.Start();
+                CheckStartupMouseHoldTopMost();
+
+                _startupTopCheckTicks = 0;
+                _startupTopCheckTimer = new System.Windows.Forms.Timer();
+                _startupTopCheckTimer.Interval = 350;
+                _startupTopCheckTimer.Tick += delegate
+                {
+                    _startupTopCheckTicks++;
+                    CheckStartupMouseHoldTopMost();
+                    if (_startupTopCheckTicks >= 6 && _startupTopCheckTimer != null)
+                    {
+                        _startupTopCheckTimer.Stop();
+                        _startupTopCheckTimer.Dispose();
+                        _startupTopCheckTimer = null;
+                    }
+                };
+                _startupTopCheckTimer.Start();
             }
         }
 
@@ -1585,7 +1749,8 @@ namespace QingYiDict
                         }
                         if (cfg.ContainsKey("alwaysOnTop"))
                         {
-                            TopMost = Convert.ToBoolean(cfg["alwaysOnTop"]);
+                            _desiredTopMost = Convert.ToBoolean(cfg["alwaysOnTop"]);
+                            TopMost = _desiredTopMost;
                         }
                         if (cfg.ContainsKey("selectionTranslate") && _selectionWatcher != null)
                         {
@@ -1636,6 +1801,18 @@ namespace QingYiDict
                         {
                             _selectionWatcher.SelectionMode = Convert.ToString(cfg["selectionMode"]) ?? "direct";
                         }
+                        if (cfg.ContainsKey("selectionLang") && _selectionWatcher != null)
+                        {
+                            _selectionWatcher.SelectionLang = Convert.ToString(cfg["selectionLang"]) ?? "both";
+                        }
+                        if (cfg.ContainsKey("autoTopOnHold"))
+                        {
+                            _autoTopOnHold = Convert.ToBoolean(cfg["autoTopOnHold"]);
+                        }
+                        if (_selectionWatcher != null)
+                        {
+                            _selectionWatcher.AutoTopOnHold = _autoTopOnHold;
+                        }
                         if (cfg.ContainsKey("ignoredApps") && _selectionWatcher != null)
                         {
                             _selectionWatcher.SetIgnoredApps(Convert.ToString(cfg["ignoredApps"]));
@@ -1662,7 +1839,21 @@ namespace QingYiDict
             });
             _traySelectMenuItem.Checked = _selectionWatcher == null || _selectionWatcher.Enabled;
             menu.MenuItems.Add(_traySelectMenuItem);
-            menu.MenuItems.Add("置顶切换", delegate { TopMost = !TopMost; PostSimpleEvent("topMostChanged", TopMost); });
+
+            MenuItem langMenu = new MenuItem("划词识别语言");
+            _trayLangBothItem = new MenuItem("中英双语", delegate { SetSelectionLangFromTray("both"); });
+            _trayLangZhItem = new MenuItem("只识别中文", delegate { SetSelectionLangFromTray("zh"); });
+            _trayLangEnItem = new MenuItem("只识别英文", delegate { SetSelectionLangFromTray("en"); });
+            _trayLangBothItem.RadioCheck = true;
+            _trayLangZhItem.RadioCheck = true;
+            _trayLangEnItem.RadioCheck = true;
+            langMenu.MenuItems.Add(_trayLangBothItem);
+            langMenu.MenuItems.Add(_trayLangZhItem);
+            langMenu.MenuItems.Add(_trayLangEnItem);
+            UpdateTrayLangChecks(_selectionWatcher != null ? _selectionWatcher.SelectionLang : "both");
+            menu.MenuItems.Add(langMenu);
+
+            menu.MenuItems.Add("置顶切换", delegate { ApplyDesiredTopMost(!_desiredTopMost); PostSimpleEvent("topMostChanged", _desiredTopMost); });
             menu.MenuItems.Add("-");
             menu.MenuItems.Add("退出轻译", delegate { CloseAndExit(); });
 
@@ -1672,6 +1863,21 @@ namespace QingYiDict
             _trayIcon.ContextMenu = menu;
             _trayIcon.Visible = true;
             _trayIcon.DoubleClick += delegate { RestoreAndFocus(); };
+        }
+
+        private void UpdateTrayLangChecks(string lang)
+        {
+            string l = string.IsNullOrEmpty(lang) ? "both" : lang;
+            if (_trayLangBothItem != null) _trayLangBothItem.Checked = (l == "both");
+            if (_trayLangZhItem != null) _trayLangZhItem.Checked = (l == "zh");
+            if (_trayLangEnItem != null) _trayLangEnItem.Checked = (l == "en");
+        }
+
+        private void SetSelectionLangFromTray(string lang)
+        {
+            if (_selectionWatcher != null) _selectionWatcher.SelectionLang = lang;
+            UpdateTrayLangChecks(lang);
+            PostSimpleEvent("selectionLangChanged", lang);
         }
 
         public void HideToTray()
@@ -1705,6 +1911,12 @@ namespace QingYiDict
             {
                 try { NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID); } catch { }
             }
+            if (_startupTopCheckTimer != null)
+            {
+                _startupTopCheckTimer.Stop();
+                _startupTopCheckTimer.Dispose();
+                _startupTopCheckTimer = null;
+            }
             if (_floatingTrigger != null)
             {
                 _floatingTrigger.Dispose();
@@ -1735,6 +1947,12 @@ namespace QingYiDict
             if (IsHandleCreated)
             {
                 try { NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID); } catch { }
+            }
+            if (_startupTopCheckTimer != null)
+            {
+                _startupTopCheckTimer.Stop();
+                _startupTopCheckTimer.Dispose();
+                _startupTopCheckTimer = null;
             }
             if (_floatingTrigger != null)
             {
@@ -1790,6 +2008,7 @@ namespace QingYiDict
             core.NavigationCompleted += delegate
             {
                 _webReady = true;
+                CheckStartupMouseHoldTopMost();
                 SendInitState();
             };
 
@@ -1800,7 +2019,8 @@ namespace QingYiDict
         {
             Dictionary<string, object> payload = new Dictionary<string, object>();
             payload["type"] = "initState";
-            payload["alwaysOnTop"] = TopMost;
+            payload["alwaysOnTop"] = _desiredTopMost;
+            payload["startupHoldPromoted"] = _startupHoldPromoted;
             payload["opacity"] = Opacity;
             payload["dpr"] = _dpr;
             payload["autoStart"] = IsAutoStartEnabled();
@@ -1894,7 +2114,7 @@ namespace QingYiDict
                 }
                 else if (type == "setTopMost")
                 {
-                    TopMost = Convert.ToBoolean(msg["value"]);
+                    ApplyDesiredTopMost(Convert.ToBoolean(msg["value"]));
                 }
                 else if (type == "setCloseToTray")
                 {
@@ -1927,6 +2147,17 @@ namespace QingYiDict
                     string mode = Convert.ToString(msg["value"]) ?? "direct";
                     if (_selectionWatcher != null) _selectionWatcher.SelectionMode = mode;
                     if (_floatingTrigger != null) _floatingTrigger.HideTrigger();
+                }
+                else if (type == "setSelectionLang")
+                {
+                    string lang = Convert.ToString(msg["value"]) ?? "both";
+                    if (_selectionWatcher != null) _selectionWatcher.SelectionLang = lang;
+                    UpdateTrayLangChecks(lang);
+                }
+                else if (type == "setAutoTopOnHold")
+                {
+                    _autoTopOnHold = Convert.ToBoolean(msg["value"]);
+                    if (_selectionWatcher != null) _selectionWatcher.AutoTopOnHold = _autoTopOnHold;
                 }
                 else if (type == "setSelectionFollow")
                 {
